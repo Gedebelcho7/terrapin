@@ -225,6 +225,7 @@
         <option value="monuments">🗿 Monuments</option>
         <option value="iles">🏝️ Îles</option>
         <option value="france">🇫🇷 Spécial France</option>
+        <option value="wikipedia">🌐 Surprise Wikipédia</option>
       </select>
       <label>Difficulté</label>
       <select id="trDiff">
@@ -710,6 +711,46 @@ france:[
 function pick(rnd,arr){return arr[Math.floor(rnd()*arr.length)];}
 function shuffleRnd(rnd,arr){const a=arr.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 
+/* ================= WIKIPEDIA : GÉNÉRATION AUTO DE LIEUX (API publique, ZÉRO clé) ================= */
+let WIKI_POOL=null, WIKI_FETCHING=false;
+function wikiTTL(){ return 6*3600*1000; }
+async function refreshWiki(){
+  if(WIKI_POOL||WIKI_FETCHING) return;
+  let cache=null;
+  try{ cache=JSON.parse(localStorage.getItem(LSKEY+"/wiki")||"null"); }catch(e){}
+  if(cache&&cache.t&&Date.now()-cache.t<wikiTTL()&&cache.qs&&cache.qs.length){ WIKI_POOL=cache.qs; return; }
+  WIKI_FETCHING=true;
+  try{
+    const out=[];
+    const langs=["fr","en"];
+    for(const lg of langs){
+      if(out.length>=40) break;
+      const url="https://"+lg+".wikipedia.org/w/api.php?action=query&format=json&origin=*"+
+        "&generator=random&grnnamespace=0&grnlimit=50&prop=coordinates|extracts&exintro=1&explaintext=1&exlimit=max&coprimary=primary";
+      const r=await fetch(url);
+      const j=await r.json();
+      const pages=(j&&j.query&&j.query.pages)?Object.values(j.query.pages):[];
+      pages.forEach(pg=>{
+        if(out.length>=40) return;
+        const c=pg.coordinates&&pg.coordinates[0];
+        if(!c) return;
+        if(Math.abs(c.lat)>85||Math.abs(c.lon)>180) return;
+        const t=pg.title||"";
+        if(!t||t.length>60||/\(.*\)/.test(t)||/^(Liste|Portail|Discussion)/.test(t)) return;
+        const ex=pg.extract||"";
+        const d=ex.length>400?1:ex.length>200?2:ex.length>90?3:4;
+        out.push({cat:"wikipedia",p:"Clique sur : "+t,lat:c.lat,lon:c.lon,d:d,
+          hint:"Un article "+(lg==="fr"?"français":"anglais")+" de Wikipédia.",fact:ex?("📖 "+ex.slice(0,180)):"",src:"wikipedia"});
+      });
+    }
+    if(out.length>=5){
+      WIKI_POOL=out;
+      try{ localStorage.setItem(LSKEY+"/wiki",JSON.stringify({t:Date.now(),qs:out})); }catch(e){}
+    }
+  }catch(e){ console.warn("Wikipedia KO (mode local utilisé)",e); }
+  WIKI_FETCHING=false;
+}
+
 const FLAG_HINTS={fr:"bleu-blanc-rouge",it:"vert-blanc-rouge",ie:"vert-blanc-orange",nl:"rouge-blanc-bleu",ru:"bleu-blanc-rouge (bandes horizontales)",de:"noir-rouge-or",be:"noir-jaune-rouge",ro:"bleu-jaune-rouge",td:"bleu-jaune-rouge, mais en Afrique",pl:"blanc-rouge",ua:"bleu-jaune",se:"bleu à croix jaune",dk:"rouge à croix blanche",no:"rouge à croix bleue",is:"bleu à croix rouge",fi:"bleu à croix blanche",ch:"rouge à croix blanche (carré)",cn:"rouge aux étoiles jaunes",jp:"blanc au disque rouge",kr:"blanc au yin-yang",in:"orange-blanc-vert",br:"vert au losange jaune",us:"étoiles et rayures",ca:"rouge-blanc-rouge à la feuille",au:"bleu aux étoiles, Union Jack",nz:"comme l'Australie mais 4 étoiles rouges",za:"arc-en-ciel en Y",es:"rouge-jaune-rouge",mx:"vert-blanc-rouge à l'aigle",ar:"bleu-blanc-bleu au soleil",pt:"vert-rouge",gr:"bleu-blanc rayé",tr:"rouge à l'étoile et croissant",eg:"rouge-blanc-noir à l'aigle",ma:"rouge à l'étoile verte",dz:"vert-blanc au croissant rouge",ng:"vert-blanc-vert",ke:"rayé à l'écossaise et bouclier",et:"vert-jaune-rouge à l'étoile",gb:"l'Union Jack",ie2:"",sn:"vert-jaune-rouge à l'étoile verte",ci:"orange-blanc-vert (sans étoile)",ml:"vert-jaune-rouge",mr:"vert à bande jaune et lune",ne:"orange-blanc-vert au rond orange",td:"comme la Roumanie, version africaine",cm:"vert-rouge-jaune à l'étoile",ao:"rouge-noir à mi-engrenage",mz:"rayé avec fusil et houe (unique !)",mg:"blanc-rouge-vert",km:"croissant et 4 étoiles",cv:"bleu à bandes et cercle d'étoiles",st:"vert-jaune-vert à 2 étoiles noires",gw:"bandes et étoile noire",gm:"rouge-bleu-vert aux rayures",gn:"comme le Mali mais à l'envers inversé",sl:"vert-blanc-bleu",lr:"comme les USA mais plus simple",gh:"rouge-jaune-vert à l'étoile noire",tgh:"cinq bandes à l'étoile rouge"}
 function qFromCapital(rnd,c){
   return {cat:"capitales",p:"Clique sur la capitale : "+c[0],lat:c[2]+(rnd()-.5)*.6,lon:c[3]+(rnd()-.5)*.6,d:c[4],
@@ -797,10 +838,12 @@ function buildDailySet(){
 function buildInfiniteSet(n){
   const pool=fullPool();
   const rnd=mulberry32(hashCode("terra-inf-"+Date.now()));
+  const wiki=WIKI_POOL||[];
   const out=[];
   let guard=0;
   while(out.length<n && guard<n*6){
     guard++;
+    if(wiki.length && rnd()<.5){ out.push(Object.assign({},pick(rnd,wiki))); continue; }
     const c=pick(rnd,COUNTRIES);
     if(rnd()<.25){ const q=qFromFlag(rnd,c); if(q) out.push(q); continue; }
     if(rnd()<.4){ out.push(qFromCapital(rnd,pick(rnd,CAPITALS))); continue; }
@@ -818,6 +861,7 @@ function buildTrainingSet(cat,df,n){
   } else if(cat==="capitales"){ pool=CAPITALS.map(c=>qFromCapital(rnd,c)); }
   else if(cat==="pays"){ pool=COUNTRIES.map(c=>qFromCountry(rnd,c)); }
   else if(cat==="drapeaux"){ pool=COUNTRIES.map(c=>qFromFlag(rnd,c)).filter(Boolean); }
+  else if(cat==="wikipedia"){ pool=(WIKI_POOL||[]).map(q=>Object.assign({},q)); if(!pool.length) pool=fullPool(); }
   else { pool=(CURATED[cat]||[]).map(q=>Object.assign({},q,{cat:cat})); }
   let sel=shuffleRnd(rnd,pool);
   if(df>0){ const filt=sel.filter(q=>q.d===df); if(filt.length>=3) sel=filt; }
@@ -2128,6 +2172,7 @@ async function main(){
   ensureCurrent();
   seasonRolloverCheck();
   initSync();
+  refreshWiki();
   renderHome();
   go("home");
 }
