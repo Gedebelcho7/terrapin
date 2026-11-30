@@ -409,8 +409,9 @@ const $=s=>document.querySelector(s);
 const $$=s=>Array.from(document.querySelectorAll(s));
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&quot;"}[c]));}
 function haversine(a,b){
+  const aLon=(a.lon!=null?a.lon:a.lng), bLon=(b.lon!=null?b.lon:b.lng);
   const R=6371, r=Math.PI/180;
-  const dLa=(b.lat-a.lat)*r, dLo=(b.lon-a.lon)*r;
+  const dLa=(b.lat-a.lat)*r, dLo=(bLon-aLon)*r;
   const h=Math.sin(dLa/2)*Math.sin(dLa/2)+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLo/2)*Math.sin(dLo/2);
   return 2*R*Math.asin(Math.sqrt(h));
 }
