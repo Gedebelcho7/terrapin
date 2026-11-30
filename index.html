@@ -836,6 +836,12 @@ function buildDailySet(){
   });
   return shuffleRnd(rnd,out);
 }
+let INF_QUEUES={};
+function takeFrom(rnd,key,arr){
+  if(!arr||!arr.length) return null;
+  if(!INF_QUEUES[key]||!INF_QUEUES[key].length) INF_QUEUES[key]=shuffleRnd(rnd,arr);
+  return INF_QUEUES[key].pop();
+}
 function buildInfiniteSet(n){
   const pool=fullPool();
   const rnd=mulberry32(hashCode("terra-inf-"+Date.now()));
@@ -844,11 +850,10 @@ function buildInfiniteSet(n){
   let guard=0;
   while(out.length<n && guard<n*6){
     guard++;
-    if(wiki.length && rnd()<.5){ out.push(Object.assign({},pick(rnd,wiki))); continue; }
-    const c=pick(rnd,COUNTRIES);
-    if(rnd()<.25){ const q=qFromFlag(rnd,c); if(q) out.push(q); continue; }
-    if(rnd()<.4){ out.push(qFromCapital(rnd,pick(rnd,CAPITALS))); continue; }
-    out.push(Object.assign({},pick(rnd,pool)));
+    if(wiki.length && rnd()<.5){ const w=takeFrom(rnd,"wiki",wiki); if(w){ out.push(Object.assign({},w)); continue; } }
+    if(rnd()<.25){ const c=takeFrom(rnd,"cty",COUNTRIES); const q=c&&qFromFlag(rnd,c); if(q){ out.push(q); continue; } }
+    if(rnd()<.4){ const c=takeFrom(rnd,"cap",CAPITALS); if(c){ out.push(qFromCapital(rnd,c)); continue; } }
+    const q=takeFrom(rnd,"pool",pool); if(q) out.push(Object.assign({},q));
   }
   return out;
 }
@@ -1186,23 +1191,31 @@ function addPlayerDo(){
 }
 
 /* ================= MOTEUR GEO ================= */
+const TILE_STYLES={
+  osm:{u:"https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",a:"© OpenStreetMap"},
+  topo:{u:"https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",a:"© OpenTopoMap"},
+  gray:{u:"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",a:"© Esri"},
+  sat:{u:"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",a:"© Esri"}
+};
 const DIFF_CFG={
-  1:{tiles:"https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",min:ZOOM_WORLD,max:8,dur:120},
-  2:{tiles:"https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",min:ZOOM_WORLD,max:7,dur:90},
-  3:{tiles:"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",min:ZOOM_WORLD,max:6,dur:60},
-  4:{tiles:"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",min:ZOOM_WORLD,max:5,dur:30}
+  1:{styles:["osm","topo"],min:ZOOM_WORLD,max:8,dur:120},
+  2:{styles:["gray","topo"],min:ZOOM_WORLD,max:7,dur:90},
+  3:{styles:["sat","gray"],min:ZOOM_WORLD,max:6,dur:60},
+  4:{styles:["sat"],min:ZOOM_WORLD,max:5,dur:30}
 };
 let MAP=null,TILE=null,MARK=null,TGT=null;
 let GAME=null;
 function ensureMap(){
   if(MAP) return MAP;
   MAP=L.map("map",{zoomControl:true,minZoom:ZOOM_WORLD-2}).setView([25,10],2);
-  TILE=L.tileLayer(DIFF_CFG[1].tiles,{attribution:"© OSM"}).addTo(MAP);
+  TILE=L.tileLayer(TILE_STYLES.osm.u,{attribution:"© OpenStreetMap"}).addTo(MAP);
   return MAP;
 }
 function setTiles(cfg){
+  const arr=cfg.styles||["osm"];
+  const s=TILE_STYLES[arr[Math.floor(Math.random()*arr.length)]]||TILE_STYLES.osm;
   if(TILE) MAP.removeLayer(TILE);
-  TILE=L.tileLayer(cfg.tiles,{attribution:""}).addTo(MAP);
+  TILE=L.tileLayer(s.u,{attribution:s.a}).addTo(MAP);
   MAP.options.minZoom=cfg.min;
   if(MAP.getZoom()>cfg.max) MAP.setZoom(Math.min(MAP.getZoom(),cfg.max));
 }
@@ -1254,19 +1267,20 @@ function nextQInner(){
     if(frac<.3) beep(440,.05);
     if(Date.now()-start>dur*1000){ clearInterval(g.timer); if(TGT==null) placeGuess(null,{lat:MAP.getCenter().lat,lng:MAP.getCenter().lng,timeout:true}); }
   },100);
-  MAP.once("click",e=>placeGuess({lat:q.lat,lon:q.lon},e.latlng));
+  MAP.off("click"); MAP.on("click",e=>placeGuess({lat:q.lat,lon:q.lon},e.latlng));
 }
 function placeGuess(sol,me){
   if(!GAME) return;
   const q=GAME.qs[GAME.i];
   TGT={sol:sol||{lat:q.lat,lon:q.lon},me:me};
   $("#guessBtn").disabled=false;
-  if(MARK) MAP.removeLayer(MARK);
-  MARK=L.marker([me.lat,me.lng]).addTo(MAP);
+  if(MARK) MARK.setLatLng([me.lat,me.lng]);
+  else MARK=L.marker([me.lat,me.lng]).addTo(MAP);
 }
 $("#guessBtn").addEventListener("click",()=>{
   if(!GAME||!TGT) return;
   clearInterval(GAME.timer);
+  MAP.off("click"); $("#guessBtn").disabled=true;
   const q=GAME.qs[GAME.i];
   const dist=haversine({lat:TGT.sol.lat,lon:TGT.sol.lon},{lat:TGT.me.lat,lng:TGT.me.lng});
   const r=GAME.results[GAME.i]||{};
@@ -1467,11 +1481,11 @@ function myPid(){ return ST.cur; }
 function friseCreateOnline(){
   const code=Array.from({length:5},()=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random()*32)]).join("");
   const p=P();
-  const room={code:code,host:ST.cur,hostName:p.name,status:"lobby",created:Date.now(),
-    players:{[ST.cur]:{name:p.name,avatar:p.avatar,score:0,alive:true,powers:[],shield:false,streak:0}},
-    deck:[],idx:0,timeline:[],turn:ST.cur,log:[],winner:null};
+  const room={code:code,host:myPid(),hostName:p.name,status:"lobby",created:Date.now(),
+    players:{[myPid()]:{name:p.name,avatar:p.avatar,score:0,alive:true,powers:[],shield:false,streak:0}},
+    deck:[],idx:0,timeline:[],turn:myPid(),log:[],winner:null};
   ROOM_CODE=code; ROOM=room;
-  DB().set("frise/lobby/"+code,{code:code,host:ST.cur,hostName:p.name,status:"lobby",players:room.players});
+  DB().set("frise/lobby/"+code,{code:code,host:myPid(),hostName:p.name,status:"lobby",players:room.players});
   DB().set("frise/room/"+code,room);
   clearMyTurn(); renderRoomLobby();
 }
@@ -1493,8 +1507,8 @@ function openRoom(code){
   db.get("frise/room/"+code).then(snap=>{
     const room=snap.val();
     if(!room){ toast("Salle "+code+" introuvable 😕"); return; }
-    if(!room.players[ST.cur]&&room.status==="lobby"){
-      room.players[ST.cur]={name:p.name,avatar:p.avatar,score:0,alive:true,powers:[],shield:false,streak:0};
+    if(!room.players[myPid()]&&room.status==="lobby"){
+      room.players[myPid()]={name:p.name,avatar:p.avatar,score:0,alive:true,powers:[],shield:false,streak:0};
       db.set("frise/room/"+code,room);
       db.get("frise/lobby/"+code).then(ls=>{ const lb=ls.val(); if(lb){ lb.players=room.players; db.set("frise/lobby/"+code,lb);} });
     }
@@ -1517,7 +1531,7 @@ function startRoom(){
 function renderRoomLobby(){
   const room=ROOM; if(!room) return;
   const ids=Object.keys(room.players);
-  const isHost=room.host===ST.cur;
+  const isHost=room.host===myPid();
   modal(`<h1>🌐 Salle <b>${room.code}</b></h1>
     <p class="mut">Communique ce code à tes potos : <b style="font-size:1.4rem">${room.code}</b>. Ils appuient sur « 🔑 Rejoindre par code » dans le menu TerraChrono.</p>
     ${ids.map(id=>`<div class="ach"><span class="ico">${room.players[id].avatar}</span><div><b>${esc(room.players[id].name)}</b> ${id===room.host?'<span class="tag d1">hôte</span>':""}</div></div>`).join("")}
@@ -1544,7 +1558,7 @@ function renderFriseRoom(){
     if(room.endStamp&&!window["_done_"+room.code]){
     window["_done_"+room.code]=true; confetti();
     const me=P();
-    if(room.winner===ST.cur){ me.frise.wins=(me.frise.wins||0)+1; me.histPts=(me.histPts||0)+200; addXp(200,"hist"); }
+    if(room.winner===myPid()){ me.frise.wins=(me.frise.wins||0)+1; me.histPts=(me.histPts||0)+200; addXp(200,"hist"); }
     me.frise.games=(me.frise.games||0)+1;
     saveSt();
   }
@@ -1552,11 +1566,11 @@ function renderFriseRoom(){
   }
   if(room.status!=="on"){ renderRoomLobby(); return; }
   const alive=Object.entries(room.players).filter(e=>e[1].alive);
-  const myTurn=room.turn===ST.cur;
+  const myTurn=room.turn===myPid();
   const cur=room.idx<room.deck.length?room.deck[room.idx]:null;
   html+='<div class="battlebox">';
   Object.entries(room.players).forEach(([id,pl])=>{
-    html+=`<div class="pl ${room.turn===id?"turn":""} ${pl.alive?"":"dead"}"><span>${pl.avatar}</span><b>${esc(pl.name)}</b><span class="spacer"></span>${pl.alive?"":"💀"}<span class="tag">${fmt(pl.score)}</span><span>${(pl.powers||[]).map((pw,i)=>`<button class="powerbtn" onclick="usePower('${pw}')" ${room.turn===id&&id===ST.cur?"":"disabled"}>${pw}</button>`).join(" ")}</span></div>`;
+    html+=`<div class="pl ${room.turn===id?"turn":""} ${pl.alive?"":"dead"}"><span>${pl.avatar}</span><b>${esc(pl.name)}</b><span class="spacer"></span>${pl.alive?"":"💀"}<span class="tag">${fmt(pl.score)}</span><span>${(pl.powers||[]).map((pw,i)=>`<button class="powerbtn" onclick="usePower('${pw}')" ${room.turn===id&&id===myPid()?"":"disabled"}>${pw}</button>`).join(" ")}</span></div>`;
   });
   html+='</div>';
   if(myTurn&&cur){
@@ -1577,8 +1591,8 @@ function renderFriseRoom(){
   if(myTurn&&cur) beep(1046,.15);
 }
 async function placeRoomCard(pos){
-  const room=ROOM; if(!room||room.status!=="on"||room.turn!==ST.cur) return;
-  const pid=ST.cur;
+  const room=ROOM; if(!room||room.status!=="on"||room.turn!==myPid()) return;
+  const pid=myPid();
   const cur=room.deck[room.idx];
   const prev=room.timeline[pos-1], next=room.timeline[pos];
   const ok=(room.timeline.length===0)||(((!prev||cur.y>=prev.y)&&(!next||cur.y<=next.y)));
@@ -1614,16 +1628,16 @@ async function placeRoomCard(pos){
       room.turn=cands.length?cands[0]:pid;
       if(room.turn===pid) room.turn=Object.keys(room.players).find(id=>room.players[id].alive)||pid;
     }
-    if(pid===ST.cur){ const p=P(); p.frise.fails=(p.frise.fails||0)+1; }
+    if(pid===myPid()){ const p=P(); p.frise.fails=(p.frise.fails||0)+1; }
   }
-  if(ok&&pid===ST.cur){ const p=P(); p.frise.placed=(p.frise.placed||0)+1; }
+  if(ok&&pid===myPid()){ const p=P(); p.frise.placed=(p.frise.placed||0)+1; }
   DB().set("frise/room/"+room.code,room);
   clearMyTurn();
   setTimeout(()=>{ const r=ROOM; if(r){ ROOM=null; ROOM_UNSUB&&ROOM_UNSUB(); ROOM_UNSUB=null; openRoom(r.code); } },1200);
   renderFriseRoom();
 }
 function endRoom(){
-  const room=ROOM; if(!room||room.host!==ST.cur) return;
+  const room=ROOM; if(!room||room.host!==myPid()) return;
   room.status="over"; room.endStamp=Date.now();
   const al=Object.entries(room.players).find(e=>e[1].alive);
   room.winner=al?al[0]:room.winner;
@@ -1631,8 +1645,8 @@ function endRoom(){
   DB().set("frise/room/"+room.code,room);
 }
 function usePower(pw){
-  const room=ROOM; if(!room||room.turn!==ST.cur) return;
-  const me=room.players[ST.cur]; if(!me) return;
+  const room=ROOM; if(!room||room.turn!==myPid()) return;
+  const me=room.players[myPid()]; if(!me) return;
   const i=(me.powers||[]).indexOf(pw); if(i<0) return;
   if(pw==="🛡️"){ me.shield=true; toast("🛡️ Bouclier activé pour ta prochaine erreur !"); }
   else if(pw==="🔍"){
@@ -1646,7 +1660,7 @@ function usePower(pw){
   clearMyTurn(); saveSt();
 }
 function markMyTurn(room){
-  if(room.status!=="on"||room.turn!==ST.cur){ return; }
+  if(room.status!=="on"||room.turn!==myPid()){ return; }
   const key=room.code;
   let turns=[]; try{ turns=JSON.parse(localStorage.getItem(LSKEY+"/myturns"))||[]; }catch(e){}
   if(turns.includes(key)) return;
